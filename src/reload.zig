@@ -34,6 +34,7 @@ const config = @import("config.zig");
 const confparse = @import("confparse.zig");
 const Context = @import("context.zig");
 const binding = @import("binding.zig");
+const action = @import("action.zig");
 const gamma = @import("gamma.zig");
 const outputconfig = @import("outputconfig.zig");
 const inputconfig = @import("inputconfig.zig");
@@ -70,6 +71,7 @@ pub fn apply() void {
     const old_cursor = cursorSettings();
     const old_monitors = config.monitors;
     const old_temperature = config.gamma.temperature;
+    const old_brightness = config.gamma.brightness;
     const old_mfact = config.mfact;
     const old_nmaster = config.nmaster;
     const old_repeat_rate = config.repeat_rate;
@@ -104,10 +106,12 @@ pub fn apply() void {
     if (config.repeat_rate != old_repeat_rate or config.repeat_delay != old_repeat_delay) inputconfig.reapply();
 
     // Temperature is config-only, so a reload is the ONLY way it moves — this is
-    // the night-light switch. Brightness is left alone on purpose: it is runtime
-    // state owned by the keybinds, and a reload that reset it would undo every
-    // adjustment made since the session started.
+    // the night-light switch. Brightness is runtime state the keybinds own, so
+    // the file's value is applied only when it CHANGED: a reload for some other
+    // edit must not undo every adjustment made since.
     if (config.gamma.temperature != old_temperature) gamma.reapply();
+    if (config.gamma.brightness != old_brightness and config.gamma.brightness != 0)
+        action.setBrightness(config.gamma.brightness);
 
     // mfact/nmaster are per-output runtime state seeded from the config, and the
     // setmfact/incnmaster keybinds move them from there. Push a new default onto

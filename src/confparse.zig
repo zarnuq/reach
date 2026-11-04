@@ -31,49 +31,38 @@
 //       },
 //   }
 //
-// MONITORS: the display layout lives in its OWN file, `monitors.zon`, beside
-// config.zon and found by the same lookup. It is split out because it is the one
-// part of the config that is not a preference but a description of the hardware
-// in front of you: it changes when you dock, not when you change your mind, it is
-// the only part a GUI has any business rewriting, and one machine's copy is
-// meaningless on another. It holds ONE layout:
+// SPLIT FILES: every `*.zon` directly inside the config directory is read, each
+// one the same schema as config.zon, and overlaid in order — config.zon first,
+// then the rest by name — so a later file wins field by field. That turns one
+// file into as many as you like: a GUI or script that owns ONE setting writes
+// one small file and never has to parse or rewrite config.zon (ZON has no
+// include, and nothing but reach can read it reliably). Nested tables merge, so
+// two files may each set one field of `.gamma`; a list (`binds`, `rules`,
+// `monitors`) is a single value and the last file to set it replaces it whole.
 //
-//   .{
-//       .monitors = .{
-//           .{ .name = "DP-5",  .w = 1920, .h = 1080, .x = 0, .y = 0 },
-//           .{ .name = "eDP-1", .w = 1920, .h = 1200, .x = 0, .y = 1080 },
-//       },
-//   }
+//   monitors.zon   .{ .monitors = .{ .{ .name = "DP-1", .w = 2560, .h = 1440, .x = 0, .y = 0 } } }
+//   colors.zon     .{ .border_active = 0xcba6f7, .border_inactive = 0x45475a }
+//   nightlight.zon .{ .gamma = .{ .temperature = 4000 } }
 //
-// SWITCHING layouts is a job for the filesystem, not for a selector field: keep a
-// file per arrangement (`monitors/docked.zon`, `monitors/desktop.zon`) and make
-// `monitors.zon` a SYMLINK to the one in use. Re-pointing the link and reloading
-// is then the whole docking gesture, and it needs nothing here — the lookup opens
-// the path, so the link is followed like any other file, and reload.zig already
+// SWITCHING monitor layouts is a job for the filesystem, not for a selector
+// field: keep a file per arrangement in a subdirectory (`monitors/docked.zon` —
+// subdirectories are not read) and make `monitors.zon` a SYMLINK to the one in
+// use. Re-pointing the link and reloading is the whole docking gesture; reload.zig
 // diffs `config.monitors` by value and re-applies only on a real change. A
-// DANGLING link reads exactly like an absent file, which is the behaviour you
-// want from a layout that names a file you deleted.
+// DANGLING link reads exactly like an absent file.
 //
-// A `.monitors` block in config.zon still parses and still applies — monitors.zon
-// simply wins where both exist.
+// A file that is present but broken fails the WHOLE load, whichever file it is:
+// skipping it would silently revert what it set (a broken monitors.zon would
+// scatter the screens), and on a reload failing means keeping the running config,
+// which costs a log line. The price is at startup, where it means compiled-in
+// defaults — no binds.
 //
-// COLORS: `colors.zon` is the same idea for the border colours — the one part of
-// the config a theme switcher generates, so it can rewrite them without touching
-// config.zon (which it could not include from: ZON has no include). It wins over
-// config.zon's `border_*` fields:
-//
-//   .{ .border_active = 0xcba6f7, .border_inactive = 0x45475a }
-//
-// Unlike monitors.zon, a colors.zon that is present but broken is SKIPPED with a
-// warning rather than failing the stage: the worst a bad one can cost is the
-// colours config.zon names, and failing the stage at startup would cost every
-// keybind instead.
-//
-// LOOKUP ORDER (first that exists wins, dwl/river-style XDG with a system default
-// for packaging), applied to each file independently:
-//   $XDG_CONFIG_HOME/reach/{config,monitors,colors}.zon
-//   $HOME/.config/reach/{config,monitors,colors}.zon
-//   /etc/reach/{config,monitors,colors}.zon   (the ebuild ships only config.zon)
+// LOOKUP: the first of these directories holding any `*.zon` is the config
+// directory (dwl/river-style XDG with a system default for packaging); the others
+// are not consulted:
+//   $XDG_CONFIG_HOME/reach/
+//   $HOME/.config/reach/
+//   /etc/reach/   (the ebuild ships only config.zon)
 
 const std = @import("std");
 const log = std.log.scoped(.config);
@@ -126,6 +115,7 @@ pub const ShakeSpec = struct {
 /// nested `gamma` table.
 pub const GammaSpec = struct {
     temperature: ?u32 = null,
+    brightness: ?u32 = null,
 };
 
 /// nested `cursor` table.
@@ -136,21 +126,7 @@ pub const CursorSpec = struct {
     shake: ?ShakeSpec = null,
 };
 
-/// The top-level monitors.zon document: one layout. `monitors` carries exactly
-/// what a `.monitors` block in config.zon does, so a layout moves between the two
-/// files by cut and paste.
-pub const MonitorFile = struct {
-    monitors: []const config.Monitor = &.{},
-};
-
-/// The top-level colors.zon document. Field names mirror config.zig's, so
-/// `overlay` applies it like any other spec.
-pub const ColorFile = struct {
-    border_active: ?u32 = null,
-    border_inactive: ?u32 = null,
-};
-
-/// The top-level config.zon document.
+/// The top-level document of config.zon and of every other `*.zon` beside it.
 pub const FileConfig = struct {
     outer_gap: ?i32 = null,
     inner_gap: ?i32 = null,
@@ -190,16 +166,17 @@ test "the shipped example config parses" {
     };
 }
 
-test "colors.zon parses and only sets the border colours" {
+test "split files parse as the config.zon schema" {
     var ar: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer ar.deinit();
     var diag: std.zon.parse.Diagnostics = .{};
-    const cf = try parseZon(ColorFile, ar.allocator(), ".{ .border_active = 0x123456, .border_inactive = 0xabcdef }", &diag);
+    const cf = try parseZon(FileConfig, ar.allocator(), ".{ .border_active = 0x123456, .border_inactive = 0xabcdef }", &diag);
     try std.testing.expectEqual(@as(?u32, 0x123456), cf.border_active);
-    try std.testing.expectEqual(@as(?u32, 0xabcdef), cf.border_inactive);
-    // Anything else is an unknown key — the file is colours only.
+    try std.testing.expectEqual(@as(?f32, null), cf.mfact);
     var diag2: std.zon.parse.Diagnostics = .{};
-    try std.testing.expectError(error.ParseZon, parseZon(ColorFile, ar.allocator(), ".{ .mfact = 0.5 }", &diag2));
+    const gf = try parseZon(FileConfig, ar.allocator(), ".{ .gamma = .{ .brightness = 70 } }", &diag2);
+    try std.testing.expectEqual(@as(?u32, 70), gf.gamma.?.brightness);
+    try std.testing.expectEqual(@as(?u32, null), gf.gamma.?.temperature);
 }
 
 test "the shipped example monitors file parses" {
@@ -209,14 +186,15 @@ test "the shipped example monitors file parses" {
     var ar: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer ar.deinit();
     var diag: std.zon.parse.Diagnostics = .{};
-    const mf = parseZon(MonitorFile, ar.allocator(), @embedFile("monitors.example"), &diag) catch |err| {
+    const mf = parseZon(FileConfig, ar.allocator(), @embedFile("monitors.example"), &diag) catch |err| {
         std.debug.print("monitors.example.zon: {}\n{f}\n", .{ err, diag });
         return err;
     };
 
     // An example that lists nothing would blank the layout at runtime (`commit`
     // applies an empty list as-is), so it would document no layout at all.
-    if (mf.monitors.len == 0) return error.ExampleListsNoOutputs;
+    const listed = mf.monitors orelse return error.ExampleListsNoOutputs;
+    if (listed.len == 0) return error.ExampleListsNoOutputs;
 }
 
 /// Binds parsed from the file, if any. binding.registerForSeat reads this: null
@@ -236,20 +214,16 @@ var arena: ?*std.heap.ArenaAllocator = null;
 /// field is non-null once taken, so `overlay(defaults)` is a full reset.
 var defaults: ?FileConfig = null;
 
-/// A parsed-but-not-yet-applied config plus the arena backing it. Both files share
+/// A parsed-but-not-yet-applied config plus the arena backing it. All files share
 /// ONE arena: they are read together, committed together and freed together, so
 /// the generation lifetime reload.zig is built around stays a single thing.
 pub const Staged = struct {
-    fc: FileConfig,
-    /// Null when there is no monitors.zon — not when it failed to parse, which
-    /// fails the whole stage instead (see `stage`).
-    mf: ?MonitorFile,
-    /// Null when there is no colors.zon OR it failed to parse (see `stage`).
-    cf: ?ColorFile,
+    /// Every file, in overlay order (config.zon first, then by name).
+    files: []const FileConfig,
     arena: *std.heap.ArenaAllocator,
 };
 
-/// Locate, read and apply the config file. Call once at startup, before the seat
+/// Locate, read and apply the config files. Call once at startup, before the seat
 /// and outputs are configured (so the overlaid values are the ones used). On
 /// any problem (no file, parse error) the compiled defaults are left in place and
 /// reach keeps running — a bad config never bricks the session.
@@ -259,57 +233,35 @@ pub fn load(gpa: std.mem.Allocator) void {
     std.debug.assert(commit(staged) == null);
 }
 
-/// Read and parse config.zon into a FRESH arena, without touching any live state.
-/// Returns null (having logged why) if there is no file or it doesn't parse — the
-/// caller then keeps running on the config it already has, which is what makes a
-/// typo in config.zon survivable during a reload.
+/// Read and parse every `*.zon` in the config directory into a FRESH arena,
+/// without touching any live state. Returns null (having logged why) if there is
+/// no file or one doesn't parse — the caller then keeps running on the config it
+/// already has, which is what makes a typo survivable during a reload.
 pub fn stage(gpa: std.mem.Allocator) ?Staged {
-    var cfg_buf: [std.fs.max_path_bytes]u8 = undefined;
-    var mon_buf: [std.fs.max_path_bytes]u8 = undefined;
-    var col_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const cfg_path = locate(&cfg_buf, "/reach/config.zon", "/etc/reach/config.zon");
-    const mon_path = locate(&mon_buf, "/reach/monitors.zon", "/etc/reach/monitors.zon");
-    const col_path = locate(&col_buf, "/reach/colors.zon", "/etc/reach/colors.zon");
-    if (cfg_path == null and mon_path == null and col_path == null) {
-        // At startup this means "run on the compiled-in defaults". On a reload it
-        // means the files went away, and we keep what is already loaded rather
-        // than yanking the session back to defaults over a missing file.
-        log.info("no config.zon or monitors.zon found; keeping built-in defaults", .{});
-        return null;
-    }
-
     const ar = gpa.create(std.heap.ArenaAllocator) catch return null;
     ar.* = .init(gpa);
-    // Everything below allocates from the arena, so one deinit reclaims both file
-    // buffers and both parsed ASTs together.
+    // Everything below allocates from the arena, so one deinit reclaims every
+    // name, file buffer and parsed AST together.
     const aa = ar.allocator();
-    // A half-read generation is never committed: either both files parsed or the
+    // A half-read generation is never committed: either every file parsed or the
     // caller keeps the config it already has.
     var complete = false;
     defer if (!complete) release(gpa, ar);
 
-    // Either file may be absent on its own. An absent config.zon leaves every
-    // field null, which `overlay` reads as "the file didn't mention this" — i.e.
-    // the compiled-in defaults, exactly as if there were no file at all.
-    var fc: FileConfig = .{};
-    if (cfg_path) |path| fc = parseFile(FileConfig, aa, path) orelse return null;
+    const found = locateDir(aa) orelse {
+        // At startup this means "run on the compiled-in defaults". On a reload it
+        // means the files went away, and we keep what is already loaded rather
+        // than yanking the session back to defaults over a missing file.
+        log.info("no reach/*.zon found; keeping built-in defaults", .{});
+        return null;
+    };
 
-    // A monitors.zon that is PRESENT but broken fails the whole stage, rather than
-    // being skipped as if absent. Skipping it would reset the layout to whatever
-    // config.zon says — usually nothing — so a typo would scatter the monitors
-    // instead of costing a log line. Same bargain config.zon already makes.
-    var mf: ?MonitorFile = null;
-    if (mon_path) |path| mf = parseFile(MonitorFile, aa, path) orelse return null;
+    const files = aa.alloc(FileConfig, found.paths.len) catch return null;
+    for (found.paths, files) |path, *fc| fc.* = parseFile(FileConfig, aa, path) orelse return null;
 
-    // A broken colors.zon is skipped, not fatal: see COLORS at the top.
-    var cf: ?ColorFile = null;
-    if (col_path) |path| {
-        cf = parseFile(ColorFile, aa, path);
-        if (cf == null) log.warn("ignoring {s}: border colours come from config.zon", .{path});
-    }
-
+    log.info("merged {d} file(s) from {s}", .{ files.len, found.dir });
     complete = true;
-    return .{ .fc = fc, .mf = mf, .cf = cf, .arena = ar };
+    return .{ .files = files, .arena = ar };
 }
 
 /// Read and ZON-parse one file into `aa`. Null (having logged) on any problem, so
@@ -359,21 +311,10 @@ pub fn commit(staged: Staged) ?*std.heap.ArenaAllocator {
     // here — it means "fall back to the compiled-in keymap".
     binds = null;
     overlay(config, defaults.?);
-    overlay(config, staged.fc);
-    // colors.zon after config.zon, so the generated colours win.
-    if (staged.cf) |cf| overlay(config, cf);
-    // monitors.zon LAST, so the dedicated file wins over a `.monitors` block left
-    // behind in config.zon rather than racing it.
-    //
-    // Deliberately unconditional: whatever the file lists IS the layout, empty
-    // included. reach does not second-guess it, because the thing that writes the
-    // file is better placed to decide what a sensible layout is — and a rule here
-    // ("ignore an empty list") would be one the writer has to model to predict
-    // what it just did.
-    if (staged.mf) |mf| {
-        config.monitors = mf.monitors;
-        log.info("monitor layout from monitors.zon ({d} outputs)", .{mf.monitors.len});
-    }
+    // In `stage`'s order, so a later file wins. A `.monitors` list is applied as
+    // given, empty included: whatever writes the file is better placed than reach
+    // to decide what a sensible layout is.
+    for (staged.files) |fc| overlay(config, fc);
     return previous;
 }
 
@@ -474,32 +415,74 @@ test "overlay applies set fields, nested ones included, and skips the rest" {
     try std.testing.expectEqual(temperature, config.gamma.temperature);
 }
 
-/// First existing candidate path, written into `buf`. Returns null if none exist.
-fn locate(buf: []u8, comptime rel: []const u8, comptime system: []const u8) ?[:0]const u8 {
+const Found = struct { dir: []const u8, paths: []const [:0]const u8 };
+
+/// The first candidate directory holding any `*.zon`, with those files' paths in
+/// overlay order. Null if none does.
+fn locateDir(aa: std.mem.Allocator) ?Found {
+    var dirs: [3][]const u8 = undefined;
+    var n: usize = 0;
     if (c.getenv("XDG_CONFIG_HOME")) |x| {
         if (std.mem.span(x).len != 0) {
-            if (candidate(buf, &.{ std.mem.span(x), rel })) |p| return p;
+            dirs[n] = std.fmt.allocPrint(aa, "{s}/reach", .{std.mem.span(x)}) catch return null;
+            n += 1;
         }
     }
     if (c.getenv("HOME")) |h| {
-        if (candidate(buf, &.{ std.mem.span(h), "/.config" ++ rel })) |p| return p;
+        dirs[n] = std.fmt.allocPrint(aa, "{s}/.config/reach", .{std.mem.span(h)}) catch return null;
+        n += 1;
     }
-    return candidate(buf, &.{system});
+    dirs[n] = "/etc/reach";
+    n += 1;
+
+    for (dirs[0..n]) |dir| {
+        const paths = listZon(aa, dir) catch return null;
+        if (paths.len != 0) return .{ .dir = dir, .paths = paths };
+    }
+    return null;
 }
 
-/// Join `parts` into `buf` (null-terminated) and return it if that file exists.
-fn candidate(buf: []u8, parts: []const []const u8) ?[:0]const u8 {
-    var n: usize = 0;
-    for (parts) |part| {
-        if (n + part.len >= buf.len) return null;
-        @memcpy(buf[n .. n + part.len], part);
-        n += part.len;
+/// Paths of the readable `*.zon` files directly in `dir`, config.zon first and the
+/// rest by name. Dotfiles (editor swap files) are skipped, and so is anything
+/// fopen refuses — which is how a dangling symlink reads as absent. A missing
+/// directory is simply empty.
+fn listZon(aa: std.mem.Allocator, dir: []const u8) ![]const [:0]const u8 {
+    var names: std.ArrayList([]const u8) = .empty;
+    const dz = try aa.dupeZ(u8, dir);
+    const d = c.opendir(dz.ptr) orelse return &.{};
+    defer _ = c.closedir(d);
+    while (c.readdir(d)) |ent| {
+        const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&ent.name)), 0);
+        if (name.len == 0 or name[0] == '.' or !std.mem.endsWith(u8, name, ".zon")) continue;
+        try names.append(aa, try aa.dupe(u8, name));
     }
-    buf[n] = 0;
-    const path = buf[0..n :0];
-    const f = c.fopen(path.ptr, "rb") orelse return null;
-    _ = c.fclose(f);
-    return path;
+    std.mem.sort([]const u8, names.items, {}, overlayOrder);
+
+    var paths: std.ArrayList([:0]const u8) = .empty;
+    for (names.items) |name| {
+        const path = try std.fmt.allocPrintSentinel(aa, "{s}/{s}", .{ dir, name }, 0);
+        const f = c.fopen(path.ptr, "rb") orelse continue;
+        _ = c.fclose(f);
+        try paths.append(aa, path);
+    }
+    return paths.items;
+}
+
+/// config.zon first — it is the base the split files refine — then by name.
+fn overlayOrder(_: void, a: []const u8, b: []const u8) bool {
+    const base = "config.zon";
+    if (std.mem.eql(u8, b, base)) return false;
+    if (std.mem.eql(u8, a, base)) return true;
+    return std.mem.lessThan(u8, a, b);
+}
+
+test "overlay order puts config.zon first, then by name" {
+    var names = [_][]const u8{ "monitors.zon", "colors.zon", "config.zon", "brightness.zon" };
+    std.mem.sort([]const u8, &names, {}, overlayOrder);
+    try std.testing.expectEqualStrings("config.zon", names[0]);
+    try std.testing.expectEqualStrings("brightness.zon", names[1]);
+    try std.testing.expectEqualStrings("colors.zon", names[2]);
+    try std.testing.expectEqualStrings("monitors.zon", names[3]);
 }
 
 /// Read an entire file into a freshly allocated, null-terminated buffer (the shape

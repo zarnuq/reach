@@ -15,9 +15,10 @@
 //
 // THE SPLIT BETWEEN THE TWO KNOBS is deliberate. Brightness is runtime state,
 // stepped by the `brightness` action — that is the whole keybind path, and it
-// costs no process and no round trip. Temperature is config-only
-// (`config.gamma.temperature`): editing config.zon and reloading is the entire
-// night-light interface, so there is no action and no IPC for it.
+// costs no process and no round trip; `config.gamma.brightness` can also SET it,
+// applied only when a reload changes that value (reload.zig). Temperature is
+// config-only (`config.gamma.temperature`): editing a file and reloading is the
+// entire night-light interface, so there is no action and no IPC for it.
 
 const std = @import("std");
 const log = std.log.scoped(.gamma);
@@ -49,7 +50,7 @@ const display_gamma = 2.2;
 var manager: ?*zwlr.GammaControlManagerV1 = null;
 
 /// Runtime brightness in percent. Starts at full; the `brightness` action steps
-/// it. Deliberately not in config.zon — see the header.
+/// it, and a changed `config.gamma.brightness` sets it — see the header.
 var level: i32 = 100;
 
 /// One output's gamma control, keyed by its wl_output. Keyed that way so
@@ -115,13 +116,18 @@ pub fn detach(wo: *wl.Output) void {
     }
 }
 
-/// Step brightness by `delta` percent on every output. This is the whole
-/// keybind path: no subprocess, no bus, no round trip.
-pub fn step(delta: i32) void {
-    const next = std.math.clamp(level + delta, min_brightness, 100);
+/// Set brightness to `pct` on every output, clamped like a step.
+pub fn set(pct: i32) void {
+    const next = std.math.clamp(pct, min_brightness, 100);
     if (next == level) return;
     level = next;
     reapply();
+}
+
+/// Step brightness by `delta` percent on every output. This is the whole
+/// keybind path: no subprocess, no bus, no round trip.
+pub fn step(delta: i32) void {
+    set(level + delta);
 }
 
 /// Re-write every ramp. Called after a step, and after a reload that changed the

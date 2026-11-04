@@ -72,10 +72,14 @@ pub fn brightness() i32 {
 
 /// Step brightness by `delta` percent, clamped to [min_pct, 100].
 pub fn step(delta: i32) void {
+    set(brightness() + delta);
+}
+
+/// Set brightness to `pct`, clamped to [min_pct, 100].
+pub fn set(pct: i32) void {
     if (dir == null or max <= 0) return;
-    const cur: i64 = brightness();
-    const next = std.math.clamp(cur + delta, min_pct, 100);
-    if (next == cur) return;
+    const next = std.math.clamp(@as(i64, pct), min_pct, 100);
+    if (next == brightness()) return;
     const val = @divTrunc(next * max, 100);
 
     var pbuf: [320]u8 = undefined;

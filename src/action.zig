@@ -322,3 +322,10 @@ pub fn spawn(cmd: [:0]const u8) void {
     var status: c_int = 0;
     _ = std.c.waitpid(pid1, &status, 0);
 }
+
+/// Set brightness to `pct` on whichever source the `brightness` keys drive.
+/// `.gamma.brightness` in the config lands here (startup and reload).
+pub fn setBrightness(pct: u32) void {
+    const p: i32 = @intCast(@min(pct, 100));
+    if (backlight.available()) backlight.set(p) else gamma.set(p);
+}

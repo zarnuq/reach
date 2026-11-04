@@ -249,11 +249,16 @@ pub const gamma = struct {
     /// the screen untouched — and lower is warmer (4000 is a typical night
     /// light). Ramps are normalised against 6500 so neutral really is neutral.
     ///
-    /// CONFIG-ONLY, with no action and no IPC behind it: editing config.zon and
-    /// reloading is the entire night-light interface. Brightness is the opposite
-    /// — runtime state with a keybind and nothing in the file — because that is
-    /// the one you reach for without thinking. See gamma.zig's header.
+    /// CONFIG-ONLY, with no action and no IPC behind it: editing a file and
+    /// reloading is the entire night-light interface. See gamma.zig's header.
     pub var temperature: u32 = 6500;
+
+    /// Brightness percent to SET — the backlight where there is one, gamma
+    /// dimming otherwise, exactly like the `brightness` keys. Applied at startup
+    /// and when a reload CHANGES the value; the keys keep stepping from there, so
+    /// it is a setter for a GUI slider (write a file, SIGHUP), not a resting
+    /// value an unrelated reload would snap back to. 0 = leave brightness alone.
+    pub var brightness: u32 = 0;
 };
 
 // ---------------------------------------------------------------------------

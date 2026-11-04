@@ -166,6 +166,7 @@ pub fn main() !void {
     // Detect a panel backlight once. If present, the brightness keys drive it
     // instead of gamma (see action.zig / backlight.zig).
     backlight.init();
+    if (config.gamma.brightness != 0) action.setBrightness(config.gamma.brightness);
 
     // Input configuration (keyboard repeat). Applied as devices are announced.
     if (globals.input_manager) |im| {
