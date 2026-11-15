@@ -36,6 +36,7 @@ const binding = @import("binding.zig");
 const action = @import("action.zig");
 const signals = @import("signals.zig");
 const ipc = @import("ipc.zig");
+const agent = @import("agent.zig");
 const shake = @import("shake.zig");
 const seat = @import("seat.zig");
 const outputconfig = @import("outputconfig.zig");
@@ -141,6 +142,8 @@ pub fn main() !void {
     // bar itself, so this is the only way any of that leaves the window manager.
     ipc.start();
     defer ipc.stop();
+    agent.start();
+    defer agent.stop();
 
     // Cursor theme/size, and shake-to-find's pointer devices if enabled.
     seat.cursor_dirty = true;
@@ -249,4 +252,8 @@ test {
     _ = @import("confparse.zig");
     _ = @import("gamma.zig");
     _ = @import("reload.zig");
+}
+
+test {
+    _ = @import("agent.zig");
 }

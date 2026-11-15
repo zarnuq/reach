@@ -26,6 +26,7 @@ const signals = @import("signals.zig");
 const shake = @import("shake.zig");
 const reload = @import("reload.zig");
 const ipc = @import("ipc.zig");
+const agent = @import("agent.zig");
 const Window = @import("window.zig").Window;
 const Output = @import("output.zig").Output;
 const seat = @import("seat.zig");
@@ -52,7 +53,7 @@ pub fn run(display: *wl.Display) !void {
         // Slot 0 is always Wayland; the rest are added when their subsystem is
         // live. Sized for wayland + the signalfd + shake timer + devices + the
         // ipc listener and its clients.
-        var fds: [4 + shake.device_fds.len + ipc.max_clients]std.posix.pollfd = undefined;
+        var fds: [5 + shake.device_fds.len + ipc.max_clients + agent.max_clients]std.posix.pollfd = undefined;
         var n: usize = 1;
         fds[0] = .{ .fd = wl_fd, .events = std.posix.POLL.IN, .revents = 0 };
         const signal_slot = addFd(&fds, &n, signals.fd);
@@ -63,6 +64,11 @@ pub fn run(display: *wl.Display) !void {
         const ipc_first = n;
         const ipc_polled = ipc.client_count;
         for (ipc.client_fds[0..ipc_polled]) |fd| _ = addFd(&fds, &n, fd);
+
+        const agent_slot = addFd(&fds, &n, agent.listen_fd);
+        const agent_first = n;
+        const agent_polled = agent.client_count;
+        for (agent.client_fds[0..agent_polled]) |fd| _ = addFd(&fds, &n, fd);
 
         _ = std.posix.poll(fds[0..n], -1) catch |err| {
             log.err("poll failed: {}", .{err});
@@ -101,6 +107,16 @@ pub fn run(display: *wl.Display) !void {
         }
         if (ipc_slot) |s| if (fds[s].revents & std.posix.POLL.IN != 0) ipc.onAccept();
 
+        var agent_client = agent_polled;
+        while (agent_client > 0) {
+            agent_client -= 1;
+            const revents = fds[agent_first + agent_client].revents;
+            if (revents & (std.posix.POLL.IN | std.posix.POLL.HUP | std.posix.POLL.ERR) != 0) {
+                dirty = agent.onClient(agent_client) or dirty;
+            }
+        }
+        if (agent_slot) |slot| if (fds[slot].revents & std.posix.POLL.IN != 0) agent.onAccept();
+
         // Wayland LAST: dispatch can run a manage/render cycle that reloads shake
         // (new device and timer fds) or drops ipc clients, which would leave the
         // slot indices above pointing at the wrong fds.
@@ -134,6 +150,7 @@ fn manageCycle() void {
     // already sees the new config. Deferring to here is what makes it safe to
     // request a reload from a keybinding's own handler.
     reload.apply();
+    agent.apply();
 
     // Activate any keybindings created since the last cycle (the protocol only
     // allows enable() inside a manage sequence).

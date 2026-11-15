@@ -20,7 +20,10 @@ const Context = @import("context.zig");
 const Output = @import("output.zig").Output;
 const query = @import("query.zig");
 
+var next_agent_id: u64 = 1;
+
 pub const Window = struct {
+    agent_id: u64 = 0,
     rwm: *river.WindowV1,
     node: *river.NodeV1,
 
@@ -109,7 +112,8 @@ pub const Window = struct {
             ctx.gpa.destroy(self);
             return err;
         };
-        self.* = .{ .rwm = rwm, .node = node };
+        self.* = .{ .rwm = rwm, .node = node, .agent_id = next_agent_id };
+        next_agent_id += 1;
         errdefer self.destroy();
         rwm.setListener(*Window, listener, self);
 
