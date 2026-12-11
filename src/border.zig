@@ -327,10 +327,16 @@ fn focusedLines() ?Lines {
     // windows), so there is no line to cut. Draw a full box outline instead — a
     // ring inset along its own edges, so it can't spill off-screen when the window
     // sits flush against an output edge.
+    //
+    // Sized to what the client COMMITTED, not what we proposed: floats are the
+    // windows most likely to refuse a proposal (a dialog's min size, a fixed-size
+    // app, a client lagging a keyboard resize). Unlike the tiled `drawnWidth`,
+    // this follows a smaller commit too — a float owns no tile, so a ring at the
+    // proposed size would hang in empty space past its right/bottom edge.
     if (f.floating) {
         const t = config.border_thickness;
-        const w = f.width;
-        const h = f.height;
+        const w = if (f.actual_width > 0) f.actual_width else f.width;
+        const h = if (f.actual_height > 0) f.actual_height else f.height;
         if (w <= 0 or h <= 0) return null;
         l.active.add(.{ .x = f.x, .y = f.y, .w = w, .h = t }); // top
         l.active.add(.{ .x = f.x, .y = f.y + h - t, .w = w, .h = t }); // bottom
