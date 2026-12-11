@@ -346,13 +346,18 @@ handed to whatever can map a surface.
 
 reach draws no bar. Everything a panel would need to draw one — which desktop each
 output is viewing, which desktops hold windows, which output is focused, and the
-focused window's title and `app_id` — is published on a `SOCK_STREAM` unix socket
+focused window's title and `app_id`, and every open window — is published on a `SOCK_STREAM` unix socket
 at `$XDG_RUNTIME_DIR/reach.sock` (falling back to `/tmp/reach.sock` when that
 variable is unset):
 
 ```json
-{"desktops":9,"outputs":[{"name":"DP-2","desktop":1,"focused":true,"fullscreen":false,"occupied":[1,3],"title":"nvim","appId":"kitty"}]}
+{"desktops":9,"outputs":[{"name":"DP-2","desktop":1,"focused":true,"fullscreen":false,"occupied":[1,3],"title":"nvim","appId":"kitty"}],"windows":[{"id":2,"title":"nvim","appId":"kitty","output":"DP-2","desktop":1,"focused":true,"visible":true,"floating":false,"fullscreen":false}]}
 ```
+
+`windows` lists every managed window on every output and desktop, which is what a
+taskbar needs. They are in stack (focus) order. `id` is the same monotonic
+per-process id the agent socket uses, so sort by it for a stable creation-order
+list.
 
 One line per change, and each line is a **complete** snapshot rather than a delta:
 a client that connects late or reconnects is immediately correct, with no resync

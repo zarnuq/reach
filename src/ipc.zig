@@ -58,9 +58,13 @@ pub var client_count: usize = 0;
 // The last line we sent, and the buffer the next one is composed into. Keeping
 // the previous snapshot is what makes publish() a no-op on an unchanged frame —
 // river runs a render cycle for reasons the bar doesn't care about.
-var snapshot: [8192]u8 = undefined;
+//
+// Sized for the `windows` list: each entry is ~200 bytes of fields plus a title
+// and app_id of up to 256 bytes each (more after escaping), so 64 KiB holds well
+// over a hundred windows. Overflow is still detected and logged, never sent.
+var snapshot: [65536]u8 = undefined;
 var snapshot_len: usize = 0;
-var scratch: [8192]u8 = undefined;
+var scratch: [65536]u8 = undefined;
 
 /// Bind and listen. Failure disables the socket and leaves everything else
 /// running — an external bar not starting is not a reason to lose the session.
@@ -241,6 +245,27 @@ fn compose() bool {
         out.raw(",\"appId\":");
         out.string(if (top) |w| (w.app_id orelse "") else "");
         out.raw("}");
+    }
+
+    // Every managed window, on every output and desktop — the taskbar's list.
+    // Emitted in stack order (focus/MRU); `id` is the same monotonic id the agent
+    // socket uses, so a client wanting a stable creation-order list sorts by it.
+    out.raw("],\"windows\":[");
+    for (ctx.windows.items, 0..) |w, i| {
+        if (i != 0) out.raw(",");
+        out.print("{{\"id\":{d},\"title\":", .{w.agent_id});
+        out.string(w.title orelse "");
+        out.raw(",\"appId\":");
+        out.string(w.app_id orelse "");
+        out.raw(",\"output\":");
+        out.string(if (w.output) |o| o.name orelse "" else "");
+        out.print(",\"desktop\":{d},\"focused\":{},\"visible\":{},\"floating\":{},\"fullscreen\":{}}}", .{
+            w.desktop,
+            ctx.focused == w,
+            w.visible(),
+            w.floating,
+            w.fullscreen,
+        });
     }
     out.raw("]}\n");
 

@@ -31,7 +31,7 @@ pub const Window = struct {
     output: ?*Output = null,
 
     // Last title river reported, owned/duped by us (null = never set / cleared).
-    // The state socket publishes this for the top window on each output.
+    // The state socket publishes this per window and for the top one per output.
     title: ?[:0]u8 = null,
 
     // Last app_id river reported (owned/duped). Used for window rules.
