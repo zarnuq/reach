@@ -247,7 +247,7 @@ fn snapshot(i: usize) void {
             .output = if (w.output) |o| o.name orelse "" else "",
             .focused = ctx.focused == w,
             .mapped = w.mapped,
-            .visible = w.visible(),
+            .visible = w.shown(),
             .floating = w.floating,
             .x = w.x,
             .y = w.y,

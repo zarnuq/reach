@@ -74,6 +74,12 @@ pub const Window = struct {
     // shell surfaces (a panel) — see river_window_v1.fullscreen.
     fullscreen: bool = false,
     fs_applied: bool = false,
+    // Fullscreen was set by fullscreen-all mode rather than by the client, so the
+    // mode takes it back when it no longer covers this window.
+    fs_by_mode: bool = false,
+    // The output the last river fullscreen request named; a window moved to
+    // another output (sendmon) while fullscreen must be re-requested there.
+    fs_output: ?*Output = null,
 
     // Whether the floating geometry has been established. placeFloating computes
     // position/size ONCE (default-centered, or from a rule); after that the stored
@@ -152,6 +158,18 @@ pub const Window = struct {
         return self.mapped and self.desktop == o.desktop;
     }
 
+    /// Covered by fullscreen-all: on a desktop in that mode but not the window
+    /// being shown. Still visible() (focusstack cycles through it), just not drawn.
+    pub fn hiddenByFsAll(self: *const Window) bool {
+        const o = self.output orelse return false;
+        return !self.fullscreen and o.fsAllOn(self.desktop);
+    }
+
+    /// Actually drawn: visible() and not covered by fullscreen-all.
+    pub fn shown(self: *Window) bool {
+        return self.visible() and !self.hiddenByFsAll();
+    }
+
     /// The width the window really covers: its tile, or more if the client
     /// committed something wider. Never less — a client that stops short of its
     /// tile (a terminal snapping to its cell grid) still owns the whole tile.
@@ -177,10 +195,12 @@ pub const Window = struct {
         // Fullscreen overrides everything else. Issue the protocol request only on
         // a state change; while fullscreen, river drives the geometry, so we don't
         // set_tiled or propose_dimensions (those are ignored anyway).
+        if (self.fullscreen and self.fs_applied and self.fs_output != self.output) self.fs_applied = false;
         if (self.fullscreen != self.fs_applied) {
             if (self.fullscreen) {
                 if (self.output) |o| {
                     self.rwm.fullscreen(o.rwm);
+                    self.fs_output = o;
                     self.rwm.informFullscreen(); // tell the client app (e.g. mpv) too
                     self.fs_applied = true;
                 }
@@ -319,7 +339,7 @@ pub const Window = struct {
     /// is what made layering depend on the order unrelated files ran in.
     pub fn render(self: *Window) void {
         // Hidden when unmapped, orphaned, or on a desktop the output isn't viewing.
-        if (!self.visible()) {
+        if (!self.shown()) {
             self.rwm.hide();
             return;
         }
@@ -420,7 +440,13 @@ pub const Window = struct {
                 ctx.rwm.manageDirty();
             },
             .exit_fullscreen_requested => {
+                // Leaving fullscreen from the app (browser F11, mpv f) on a
+                // fullscreen-all desktop ends the mode there; otherwise the next
+                // manage cycle would just put it back. Only from the window being
+                // shown: a hidden one sending unset_fullscreen must not end it.
+                if (self.fullscreen) if (self.output) |o| o.setFsAll(self.desktop, false);
                 self.fullscreen = false;
+                self.fs_by_mode = false;
                 ctx.rwm.manageDirty();
             },
 

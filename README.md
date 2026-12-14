@@ -265,7 +265,7 @@ into — which is also why an empty view is unreachable.
 | `MOD+m` / `MOD+n` | decrease / increase master count (`nmaster`) |
 | `MOD+Return` | zoom (promote to master) |
 | `MOD+f` | toggle floating |
-| `MOD+Shift+f` | toggle fullscreen |
+| `MOD+Shift+f` | toggle fullscreen-all for the desktop (`MOD+j`/`MOD+k` flip through its windows) |
 | `MOD+,` / `MOD+.` | focus previous / next monitor |
 | `MOD+Shift+,` / `MOD+Shift+.` | send window to previous / next monitor |
 | `MOD+Shift+Return` | spawn `$TERMINAL` (falling back to `foot`) |

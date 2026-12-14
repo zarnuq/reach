@@ -262,7 +262,7 @@ fn compose() bool {
         out.print(",\"desktop\":{d},\"focused\":{},\"visible\":{},\"floating\":{},\"fullscreen\":{}}}", .{
             w.desktop,
             ctx.focused == w,
-            w.visible(),
+            w.shown(),
             w.floating,
             w.fullscreen,
         });

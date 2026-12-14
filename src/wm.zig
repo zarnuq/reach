@@ -172,6 +172,9 @@ fn manageCycle() void {
         }
     }
 
+    // Fullscreen-all decides which windows are fullscreen; arrange needs that.
+    action.applyFullscreenAll();
+
     // Tile each output.
     for (ctx.outputs.items) |o| layout.arrange(o);
 

@@ -51,6 +51,11 @@ pub const Output = struct {
     // config.desktops). Exactly one, always — there is no empty view.
     desktop: u32 = 1,
 
+    // Fullscreen-all, per desktop (index d-1): while set, the focused window on
+    // that desktop is fullscreen and every other one is hidden, so focusstack
+    // flips through them. Enforced each manage cycle by action.applyFullscreenAll.
+    fs_all: [config.desktops.count]bool = @splat(false),
+
     // Per-output layout state, seeded from config.mfact/nmaster by `create` and
     // stepped by the setmfact/incnmaster actions. The literals here only matter
     // to tests that build an Output directly.
@@ -61,6 +66,15 @@ pub const Output = struct {
     // selected output as the default for new layer surfaces (rofi etc.) so they
     // open on the focused monitor rather than river's fallback (the first output).
     layer_output: ?*river.LayerShellOutputV1 = null,
+
+    /// Is desktop `d` on this output in fullscreen-all mode?
+    pub fn fsAllOn(self: *const Output, d: u32) bool {
+        return config.validDesktop(d) and self.fs_all[d - 1];
+    }
+
+    pub fn setFsAll(self: *Output, d: u32, on: bool) void {
+        if (config.validDesktop(d)) self.fs_all[d - 1] = on;
+    }
 
     /// The part of this output available to the window layout, output-local: the
     /// raw `non_exclusive_area` hint (everything no layer surface has claimed)

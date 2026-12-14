@@ -22,7 +22,9 @@ const Window = @import("window.zig").Window;
 pub fn collectTiled(gpa: std.mem.Allocator, out: *Output, list: *std.ArrayList(*Window)) !void {
     const ctx = Context.get();
     for (ctx.windows.items) |w| {
-        if (w.output == out and !w.floating and !w.fullscreen and w.desktop == out.desktop) {
+        // Windows hidden by fullscreen-all keep their last tile instead of being
+        // resized on every flip.
+        if (w.output == out and !w.floating and !w.fullscreen and w.desktop == out.desktop and !w.hiddenByFsAll()) {
             try list.append(gpa, w);
         }
     }
@@ -42,8 +44,13 @@ pub fn windowFor(rwm: ?*river.WindowV1) ?*Window {
 
 /// The most-recently-focused visible window on `out`, or null if it is empty.
 /// `ctx.windows` is kept in stack order, so the first match is the top one.
+/// Under fullscreen-all it is the window being shown, so focus returning here
+/// (focusmon, view) doesn't switch the output to a hidden window.
 pub fn topVisibleOn(out: *Output) ?*Window {
     const ctx = Context.get();
+    if (out.fsAllOn(out.desktop)) for (ctx.windows.items) |w| {
+        if (w.output == out and w.visible() and w.fullscreen) return w;
+    };
     for (ctx.windows.items) |w| {
         if (w.output == out and w.visible()) return w;
     }

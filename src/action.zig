@@ -114,8 +114,28 @@ pub fn execute(action: Action) void {
                 f.float_placed = false;
             }
         },
+        // Fullscreen-all for the viewed desktop: the focused window goes
+        // fullscreen, the rest hide, and focusstack flips through them (see
+        // applyFullscreenAll). Turning it off drops fullscreen from every window
+        // on the desktop, client-requested ones included, as the old toggle did.
         .togglefullscreen => {
-            if (ctx.focused) |f| f.fullscreen = !f.fullscreen;
+            const out = ctx.current_output orelse return;
+            // An app's own fullscreen (mpv f, browser F11) outside the mode: the
+            // key leaves it, as before, rather than starting fullscreen-all.
+            if (ctx.focused) |f| {
+                if (f.fullscreen and !f.fs_by_mode and !out.fsAllOn(out.desktop)) {
+                    f.fullscreen = false;
+                    return;
+                }
+            }
+            const on = !out.fsAllOn(out.desktop);
+            out.setFsAll(out.desktop, on);
+            if (!on) for (ctx.windows.items) |w| {
+                if (w.output == out and w.desktop == out.desktop) {
+                    w.fullscreen = false;
+                    w.fs_by_mode = false;
+                }
+            };
         },
         // Floating move/resize. The press is followed by a manage cycle, and
         // float_placed stays set, so the change sticks (placeFloating won't reset).
@@ -222,6 +242,121 @@ test "focus cycling skips windows that are not visible on the selected output" {
     try std.testing.expectEqual(&target, nextFocusable(&windows, &out, &current, -1).?);
 }
 
+// ---------------------------------------------------------------------------
+// Fullscreen-all
+// ---------------------------------------------------------------------------
+
+/// Enforce fullscreen-all. MUST run in the manage cycle BEFORE layout.arrange,
+/// which skips fullscreen windows and so needs the final flags.
+pub fn applyFullscreenAll() void {
+    const ctx = Context.get();
+    enforceFullscreenAll(ctx.windows.items, ctx.outputs.items, ctx.focused);
+}
+
+/// One rule, so every path (focusstack, view, send, sendmon, a new window, a
+/// closed one) is covered without each action knowing about the mode: on every
+/// output viewing a fullscreen-all desktop exactly one window there is
+/// fullscreen, preferring the focused one, and the rest are not (render hides
+/// them). Fullscreen the mode set on a window it no longer covers is undone.
+fn enforceFullscreenAll(windows: []const *Window, outputs: []const *Output, focused: ?*Window) void {
+    for (windows) |w| {
+        if (!w.fs_by_mode) continue;
+        const covered = if (w.output) |o| o.fsAllOn(w.desktop) else false;
+        if (!covered) {
+            w.fullscreen = false;
+            w.fs_by_mode = false;
+        }
+    }
+    for (outputs) |o| {
+        if (!o.fsAllOn(o.desktop)) continue;
+        const shown = fsAllShown(windows, o, focused) orelse continue;
+        for (windows) |w| {
+            if (w == shown or w.output != o or w.desktop != o.desktop) continue;
+            w.fullscreen = false;
+            w.fs_by_mode = false;
+        }
+        if (!shown.fullscreen) {
+            shown.fullscreen = true;
+            shown.fs_by_mode = true;
+            // arrange() skips fullscreen windows and is what maps a new one; map
+            // it here, as the client fullscreen request does (window.zig).
+            shown.mapped = true;
+        }
+    }
+}
+
+/// The window fullscreen-all shows on `o`: the focused one if it is there,
+/// else the one already fullscreen (focus moved to another monitor), else the
+/// top of the stack. Not gated on `mapped`: a brand-new window counts.
+fn fsAllShown(windows: []const *Window, o: *Output, focused: ?*Window) ?*Window {
+    if (focused) |f| {
+        if (f.output == o and f.desktop == o.desktop) return f;
+    }
+    var top: ?*Window = null;
+    for (windows) |w| {
+        if (w.output != o or w.desktop != o.desktop) continue;
+        if (w.fullscreen) return w;
+        if (top == null) top = w;
+    }
+    return top;
+}
+
+test "fullscreen-all shows the focused window and hides the rest" {
+    var out = Output{ .rwm = undefined };
+    out.setFsAll(1, true);
+    var a = Window{ .rwm = undefined, .node = undefined, .output = &out, .mapped = true };
+    var b = Window{ .rwm = undefined, .node = undefined, .output = &out, .mapped = true };
+    var c = Window{ .rwm = undefined, .node = undefined, .output = &out, .mapped = true, .floating = true };
+    const windows = [_]*Window{ &a, &b, &c };
+    const outputs = [_]*Output{&out};
+
+    enforceFullscreenAll(&windows, &outputs, &a);
+    try std.testing.expect(a.fullscreen and !b.fullscreen and !c.fullscreen);
+    try std.testing.expect(!a.hiddenByFsAll() and b.hiddenByFsAll() and c.hiddenByFsAll());
+
+    // Super+j: focus moves, fullscreen follows, floats included.
+    var next = nextFocusable(&windows, &out, &a, 1).?;
+    enforceFullscreenAll(&windows, &outputs, next);
+    try std.testing.expect(!a.fullscreen and b.fullscreen and !c.fullscreen);
+    next = nextFocusable(&windows, &out, next, 1).?;
+    enforceFullscreenAll(&windows, &outputs, next);
+    try std.testing.expect(!a.fullscreen and !b.fullscreen and c.fullscreen);
+
+    // Focus on another monitor: this one keeps showing its window.
+    enforceFullscreenAll(&windows, &outputs, null);
+    try std.testing.expect(c.fullscreen and !a.fullscreen and !b.fullscreen);
+
+    // Mode off: the window the mode fullscreened goes back to normal.
+    out.setFsAll(1, false);
+    enforceFullscreenAll(&windows, &outputs, &c);
+    try std.testing.expect(!a.fullscreen and !b.fullscreen and !c.fullscreen);
+    try std.testing.expect(!c.hiddenByFsAll());
+}
+
+test "fullscreen-all is per desktop" {
+    var out = Output{ .rwm = undefined };
+    out.setFsAll(2, true);
+    var a = Window{ .rwm = undefined, .node = undefined, .output = &out, .mapped = true };
+    var b = Window{ .rwm = undefined, .node = undefined, .output = &out, .mapped = true };
+    const windows = [_]*Window{ &a, &b };
+    const outputs = [_]*Output{&out};
+
+    // Viewing desktop 1, which is not in the mode: normal tiling.
+    enforceFullscreenAll(&windows, &outputs, &a);
+    try std.testing.expect(!a.fullscreen and !b.fullscreen and !b.hiddenByFsAll());
+
+    // Window sent to desktop 2 and desktop 2 viewed: it takes over there.
+    b.desktop = 2;
+    out.desktop = 2;
+    enforceFullscreenAll(&windows, &outputs, &b);
+    try std.testing.expect(b.fullscreen and !a.fullscreen);
+
+    // Sent back to desktop 1 (not in the mode): the mode releases it.
+    b.desktop = 1;
+    enforceFullscreenAll(&windows, &outputs, &b);
+    try std.testing.expect(!b.fullscreen);
+}
+
 /// The focused window if it is floating, not fullscreen, and on an output.
 fn focusedFloating() ?*Window {
     const f = Context.get().focused orelse return null;
@@ -286,8 +421,14 @@ pub fn applyWarp() void {
     var y: i32 = undefined;
     if (ctx.focused) |f| {
         const o = f.output orelse return;
-        x = o.x + f.x + @divFloor(f.width, 2);
-        y = o.y + f.y + @divFloor(f.height, 2);
+        // Fullscreen: x/y/width/height are a stale tile; river fills the output.
+        if (f.fullscreen) {
+            x = o.x + @divFloor(o.width, 2);
+            y = o.y + @divFloor(o.height, 2);
+        } else {
+            x = o.x + f.x + @divFloor(f.width, 2);
+            y = o.y + f.y + @divFloor(f.height, 2);
+        }
     } else if (ctx.current_output) |o| {
         x = o.x + @divFloor(o.width, 2);
         y = o.y + @divFloor(o.height, 2);
